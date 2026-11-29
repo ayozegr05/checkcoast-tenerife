@@ -89,6 +89,9 @@ export type BeachIncident = {
   // opened_at original del acta cuando start_via_press adelantó el
   // inicio — procedencia completa a la vista
   official_opened_at?: string | null;
+  // Fechas del acta cuando la fila muestra el span físico documentado
+  // por prensa — la UI rinde "Sanidad lo registró X–Y"
+  official_closed_at?: string | null;
   // La prensa documenta que el cierre declarado nunca se ejecutó —
   // la fila lo etiqueta "el ayto. no la cerró"
   not_enforced?: boolean;
@@ -144,6 +147,10 @@ export type MunicipalityIncident = {
   // despliega ("Ver titulares"), igual que en la ficha de playa.
   // Solo /incidents la emite; /episodes insular va sin ella
   press_items?: BeachNews[];
+  // Fechas del acta cuando la fila muestra el span físico documentado
+  // por prensa — la UI rinde "Sanidad lo registró X–Y"
+  official_opened_at?: string | null;
+  official_closed_at?: string | null;
   // La prensa del episodio afirma que el cierre nunca se ejecutó —
   // la fila lo etiqueta y no cuenta como cierre real
   not_enforced?: boolean;

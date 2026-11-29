@@ -337,7 +337,7 @@ export default function AlertsBanner({
                     <Text
                       style={[styles.alertState, { color: colors.status.open }]}
                     >
-                      {ep.not_enforced ? 'Levantada' : 'Reabierta'}
+                      {ep.not_enforced ? 'Prohibición levantada' : 'Reabierta'}
                     </Text>
                     <Text style={styles.alertCause} numberOfLines={1}>
                       {ep.not_enforced

@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_db
 from app.events import (
+    PHYS_END_LOOKAHEAD,
     PRESS_CLUSTER_GAP,
+    PRESS_FUZZ_BEFORE,
     Episode,
     SynthEvent,
     _closed_since_date,
@@ -19,6 +21,7 @@ from app.events import (
     documented_start_candidates,
     fuse_official_episodes,
     merged_episode,
+    physical_closure_span,
     synthesize_events,
 )
 from app.models import (
@@ -763,6 +766,41 @@ def _collect_episodes(
                 <= ep.end + PRESS_CLUSTER_GAP
                 for n in flagged
             )
+        # Span físico documentado por prensa: la fila enseña la arena
+        # con el acta como procedencia ("Sanidad lo registró X–Y") —
+        # mismo criterio que la fila de la ficha en beach_incidents
+        reopen_days = {
+            n.published_at.date()
+            for n in beach.news_items
+            if n.relevant
+            and n.event_type in ("reopening", "resolved")
+            and n.published_at
+        }
+        prev_end = None
+        for ep in sorted(
+            (
+                e
+                for e in episodes
+                if e.beach_id == beach.id and e.via == "official"
+            ),
+            key=lambda e: e.start,
+        ):
+            if ep.not_enforced:
+                prev_end = ep.end
+                continue
+            phys = physical_closure_span(
+                ep.press_items, ep.start, ep.end,
+                prev_end, reopen_days, today,
+            )
+            if phys is None:
+                prev_end = ep.end
+                continue
+            ps, pe = phys
+            if (ps, pe or ep.end) != (ep.start, ep.end):
+                ep.official_start, ep.official_end = ep.start, ep.end
+                ep.start = ps
+                ep.end = pe or ep.end
+            prev_end = ep.end
     synth_id = -1
     for beach in beaches:
         if beach.id in twins:
@@ -921,6 +959,8 @@ def _merged_episode_rows(
             via=m.via,
             cause=m.cause,
             end_estimated=m.end_estimated,
+            official_opened_at=m.official_start,
+            official_closed_at=m.official_end,
             last_leg_start=m.last_leg_start,
             zone_beach_ids=m.zone_beach_ids,
             zone_tag=m.zone_tag,
@@ -1235,16 +1275,13 @@ def beach_incidents(
         )
         synth_id -= 1
 
-    # Inicio de episodio documentado por prensa: el acta de Sanidad a
-    # veces registra tarde (Los Cristianos: cierre real el viernes 21,
-    # acta el lunes 24). El inicio puede adelantarse solo con
-    # evidencia fiable — un medio testigo (publicó el cierre ≤14 d
-    # antes del acta) o un closed_since contemporáneo/corroborado —
-    # y nunca cruzando el fin del episodio anterior ni el día de una
-    # reapertura documentada: ese cierre es OTRO episodio (Jardín:
-    # los actas de sep/oct no heredan el "desde agosto" — reabrió el
-    # 14-ago; y la orden de cierre de junio que el ayuntamiento no
-    # ejecutó tampoco mueve el acta de agosto)
+    # Span físico documentado por prensa: la fila muestra la arena con
+    # el acta como procedencia ("Sanidad lo registró X–Y"). El papel
+    # de Sanidad corre ~1-2 días por delante de la valla en toda la
+    # isla (fecha desde la muestra; el cierre físico llega con el
+    # bando) — y a veces al revés (Los Cristianos: cerró el viernes
+    # 21 y el acta tardía cayó el lunes 24). `start_via_press` queda
+    # como marca de "span ajustado por evidencia" hacia atrás.
     ends_pool = (
         [(row, row.closed_at) for row in out]
         + [(None, i.closed_at) for i in beach.incidents]
@@ -1252,9 +1289,23 @@ def beach_incidents(
     )
     news_by_id = {n.id: n for n in beach.news_items}
     for _inc3, o in official_rows:
-        if not o.press_items:
+        if not o.press_items or o.not_enforced:
             continue
-        items = [news_by_id[p.id] for p in o.press_items if p.id in news_by_id]
+        # La evidencia física se busca en TODA la ventana temporal del
+        # acta, no solo en los titulares casados a la fila: el cierre
+        # real 7→9-oct del acta 5→7 formaba su propio episodio de
+        # prensa y el filtro de titulares ajenos lo había retirado de
+        # press_items — la valla existe igualmente
+        items = [
+            n
+            for n in beach.news_items
+            if n.relevant
+            and n.event_type in ("closure", "reopening", "resolved")
+            and n.published_at
+            and o.opened_at - PRESS_FUZZ_BEFORE
+            <= n.published_at.date()
+            <= (o.closed_at or today) + PHYS_END_LOOKAHEAD
+        ]
         prev_end = max(
             (
                 e
@@ -1263,15 +1314,51 @@ def beach_incidents(
             ),
             default=None,
         )
-        for cand in documented_start_candidates(items, o.opened_at):
-            if prev_end is not None and (
-                cand < prev_end or (cand == prev_end and cand in reopen_days)
-            ):
-                continue
-            o.official_opened_at = o.opened_at
-            o.opened_at = cand
-            o.start_via_press = True
-            break
+        phys = physical_closure_span(
+            items, o.opened_at, o.closed_at, prev_end, reopen_days, today
+        )
+        if phys is None:
+            continue
+        ps, pe = phys
+        if (ps, pe or o.closed_at) == (o.opened_at, o.closed_at):
+            continue
+        o.official_opened_at = o.opened_at
+        o.official_closed_at = o.closed_at
+        o.opened_at = ps
+        o.closed_at = pe or o.closed_at
+        o.start_via_press = True
+        # El fin mostrado pasa a ser la reapertura física: el episodio
+        # siguiente ve la frontera real, no la del papel
+        ends_pool = [
+            (ow, o.closed_at if ow is o else e) for ow, e in ends_pool
+        ]
+    # Una fila de prensa que ES la mitad física de un acta (su
+    # ejecución documentada: Jardín, el cierre real 7→9-oct del acta
+    # 5→7) duplicaría el episodio — el span del acta ya la cubre; sus
+    # titulares se suman a la evidencia de la fila oficial
+    absorbed_rows = [
+        r
+        for r in out
+        if r.via == "press"
+        and any(
+            o.official_opened_at is not None
+            and o.opened_at <= r.opened_at
+            and (o.closed_at is None or (r.closed_at or today) <= o.closed_at)
+            for _i4, o in official_rows
+        )
+    ]
+    for r in absorbed_rows:
+        o = next(
+            o
+            for _i4, o in official_rows
+            if o.official_opened_at is not None
+            and o.opened_at <= r.opened_at
+            and (o.closed_at is None or (r.closed_at or today) <= o.closed_at)
+        )
+        have = {p.id for p in o.press_items}
+        o.press_items += [p for p in r.press_items if p.id not in have]
+    absorbed_ids = {id(r) for r in absorbed_rows}
+    out = [r for r in out if id(r) not in absorbed_ids]
 
     out.sort(key=lambda r: r.opened_at, reverse=True)
     return out

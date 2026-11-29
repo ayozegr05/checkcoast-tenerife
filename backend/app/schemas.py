@@ -82,6 +82,10 @@ class BeachIncidentOut(BaseModel):
     # opened_at original del acta cuando start_via_press adelantó el
     # inicio — procedencia completa a la vista
     official_opened_at: date | None = None
+    # Fechas del acta cuando la fila muestra el span físico
+    # documentado por prensa (la valla, no el papel) — la UI rinde
+    # "Sanidad lo registró X–Y" bajo el span físico
+    official_closed_at: date | None = None
     # La prensa documenta que el cierre declarado nunca se ejecutó —
     # la fila del historial lo etiqueta "el ayto. no la cerró"
     not_enforced: bool = False
@@ -127,6 +131,11 @@ class MunicipalityIncidentOut(BaseModel):
     # caduca, y la UI avisa "sin noticias desde 2018" para que el
     # lector juzgue la vigencia
     last_news_at: date | None = None
+    # Fechas del acta cuando la fila muestra el span físico
+    # documentado por prensa — la UI rinde "Sanidad lo registró X–Y"
+    # bajo el span físico (mismo modelo que la ficha)
+    official_opened_at: date | None = None
+    official_closed_at: date | None = None
     # La prensa del episodio afirma que el cierre nunca se ejecutó —
     # la UI lo etiqueta y no lo cuenta como cierre real
     not_enforced: bool = False

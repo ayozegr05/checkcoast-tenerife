@@ -235,6 +235,85 @@ def documented_start_candidates(items, opened: date) -> list[date]:
     return sorted(out)
 
 
+# Búsqueda del cierre físico posterior al inicio del acta: el bando
+# sale 1–2 días después de que Náyade abra el expediente — miramos
+# publicaciones hasta ~10 d tras el fin declarado
+PHYS_START_LOOKAHEAD = timedelta(days=10)
+# La reapertura física puede documentarse unos días después de que el
+# acta cierre su expediente — ventana algo más larga
+PHYS_END_LOOKAHEAD = timedelta(days=15)
+
+
+def physical_closure_span(
+    items, opened: date, closed: date | None, prev_end: date | None,
+    reopen_days: set[date], today: date,
+) -> tuple[date, date | None] | None:
+    """Span físico del episodio según la prensa, para un acta oficial.
+
+    El registro de Sanidad corre ~1-2 días por delante de la valla en
+    toda la isla (fecha desde la muestra; el cierre físico llega con
+    el bando). Este span calcula las fechas de la arena:
+
+    - Inicio: primer día de cierre documentado — testigo (un ítem
+      'closure' publicado) o afirmación fiable (closed_since
+      contemporáneo/corroborado, misma regla que
+      `documented_start_candidates`) — que caiga DESPUÉS del fin del
+      episodio anterior (`prev_end`) y nunca en un día de reapertura
+      documentada: ese «cierra» narra la cola del episodio previo,
+      no el inicio de este (Jardín oct-2026: los titulares del
+      30-sep/1-oct pertenecen al 3er cierre; el 4º cerró el 7).
+    - Fin: primera reapertura documentada después de ese inicio
+      (≤ PHYS_END_LOOKAHEAD tras el fin del acta). Sin reapertura
+      documentada el fin físico queda sin confirmar (None) — la fila
+      conserva el fin del acta.
+
+    Los ítems con `closure_not_enforced` nunca cuentan: afirman lo
+    contrario (cierre declarado, playa abierta). Devuelve
+    (start, end|None) o None si no hay evidencia física.
+    """
+    ev_items = [
+        n for n in items if not getattr(n, "closure_not_enforced", False)
+    ]
+    horizon = closed or today
+    # Candidatos retrospectivos (testigos/afirmaciones de inicios
+    # anteriores al acta): un día de reapertura documentada los
+    # invalida — ese «cierra» narra la cola del episodio previo
+    cands = {
+        c
+        for c in documented_start_candidates(ev_items, opened)
+        if (prev_end is None or c > prev_end) and c not in reopen_days
+    }
+    # Publicaciones de cierre posteriores al inicio del acta: son la
+    # ejecución física de ESTE episodio — incluso en día de
+    # reapertura documentada (Jardín 7-oct: reabrió por la mañana y
+    # el bando del 4º cierre cayó por la tarde — mismo día, dos
+    # hechos reales)
+    for n in ev_items:
+        if _voting_type(n) != "closure":
+            continue
+        pub = getattr(n, "published_at", None)
+        if (
+            pub
+            and opened <= pub.date() <= horizon + PHYS_START_LOOKAHEAD
+            and (prev_end is None or pub.date() > prev_end)
+        ):
+            cands.add(pub.date())
+    if not cands:
+        return None
+    start = min(cands)
+    end = min(
+        (
+            n.published_at.date()
+            for n in ev_items
+            if _voting_type(n) in ("reopening", "resolved")
+            and n.published_at
+            and start < n.published_at.date() <= horizon + PHYS_END_LOOKAHEAD
+        ),
+        default=None,
+    )
+    return (start, end)
+
+
 def _is_structural(ev: "SynthEvent") -> bool:
     """El episodio es por causa estructural (desprendimientos, obras):
     no se resuelve solo — sin reapertura explícita sigue vigente aunque
@@ -823,6 +902,11 @@ class Episode:
     # multipunto): vacío si el episodio fue genérico — la fila dice
     # la playa a secas solo si el suceso fue de toda la playa
     zone_beach_ids: list = field(default_factory=list)
+    # Fechas del acta cuando la fila muestra el span físico
+    # documentado por prensa (physical_closure_span) — la UI las
+    # rinde como procedencia: "Sanidad lo registró X–Y"
+    official_start: date | None = None
+    official_end: date | None = None
 
 
 def base_name(name: str) -> str:
@@ -996,6 +1080,14 @@ def merged_episode(g: list[Episode]) -> Episode:
         # Basta un tramo con cierre-no-ejecutado para que el episodio
         # fusionado lo herede — el flag se contagia al total
         not_enforced=any(e.not_enforced for e in g),
+        # Fechas del acta cuando la fila muestra el span físico — el
+        # primer tramo que las lleva aporta la procedencia del papel
+        official_start=next(
+            (e.official_start for e in g if e.official_start), None
+        ),
+        official_end=next(
+            (e.official_end for e in g if e.official_end), None
+        ),
     )
 
 

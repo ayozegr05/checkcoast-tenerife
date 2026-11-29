@@ -272,6 +272,15 @@ export default function IncidentHistory({
         )
       : (inc.press_items ?? []);
     const focused = target === inc || inc.id === landedId;
+    // El span mostrado es el físico (valla, según prensa) y el papel
+    // de Sanidad va como procedencia — "Sanidad lo registró 5–7 oct"
+    // bajo el 7–9 real
+    const actaStart = inc.official_opened_at ?? inc.opened_at;
+    const actaEnd = inc.official_closed_at ?? inc.closed_at;
+    const actaNote =
+      inc.official_opened_at || inc.official_closed_at
+        ? `Sanidad lo registró ${fmtDate(actaStart)}${actaEnd ? `–${fmtDate(actaEnd)}` : ' en adelante'}`
+        : null;
     return (
       <View
         key={inc.id}
@@ -327,13 +336,10 @@ export default function IncidentHistory({
                     </Text>
                   ))
               : null}
-            {/* El acta llegó tarde y la evidencia de prensa documenta
-                el inicio real — pie de la frase que matiza, no
-                cabecera ("sanidad prohíbe · inicio según prensa") */}
-            {inc.start_via_press ? (
-              <Text style={styles.incidentObs}>
-                {`Inicio según prensa${inc.official_opened_at ? ` · acta ${fmtDate(inc.official_opened_at)}` : ''}`}
-              </Text>
+            {actaNote ? (
+              <Text style={styles.incidentObs}>{actaNote}</Text>
+            ) : inc.start_via_press ? (
+              <Text style={styles.incidentObs}>Inicio según prensa</Text>
             ) : null}
             {/* Cierre de papel: la prensa documenta que el ayuntamiento
                 nunca ejecutó la prohibición declarada por Sanidad */}

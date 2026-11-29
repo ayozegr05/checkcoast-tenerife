@@ -103,6 +103,11 @@ export default function EpisodeRow({
             {ep.cause ? ` · ${displayCause(ep.cause)}` : ''}
             {ep.not_enforced ? ' · el ayto. no la cerró' : ''}
             {ep.via === 'press' ? ' · según prensa' : ''}
+            {/* El span de la fila es el físico — el papel de Sanidad
+                queda como procedencia compacta: "· acta 5–7 oct" */}
+            {ep.official_opened_at
+              ? ` · acta ${fmtSpan(ep.official_opened_at, ep.official_closed_at ?? null, Number(ep.official_opened_at.slice(0, 4)))}`
+              : ''}
             {stale ? ` · ${stale}` : ''}
           </Text>
         </View>
