@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 
 import type { BeachIncident, EpisodeFocus } from '../../lib/api';
-import { fmtDate, fmtSpan, formatDays } from '../../lib/format';
+import { actaOffsetNote, fmtDate, fmtSpan, formatDays } from '../../lib/format';
 import {
   episodesInYears,
   episodesThisYear,
@@ -274,12 +274,15 @@ export default function IncidentHistory({
     const focused = target === inc || inc.id === landedId;
     // El span mostrado es el físico (valla, según prensa) y el papel
     // de Sanidad va como procedencia — "Sanidad lo registró 5–7 oct"
-    // bajo el 7–9 real
+    // bajo el 7–9 real, con el desfase contado: "cerró 2 días después"
     const actaStart = inc.official_opened_at ?? inc.opened_at;
     const actaEnd = inc.official_closed_at ?? inc.closed_at;
+    const offset =
+      inc.official_opened_at &&
+      actaOffsetNote(inc.official_opened_at, inc.opened_at);
     const actaNote =
       inc.official_opened_at || inc.official_closed_at
-        ? `Sanidad lo registró ${fmtDate(actaStart)}${actaEnd ? `–${fmtDate(actaEnd)}` : ' en adelante'}`
+        ? `Sanidad lo registró ${fmtDate(actaStart)}${actaEnd ? `–${fmtDate(actaEnd)}` : ' en adelante'}${offset ? ` · ${offset}` : ''}`
         : null;
     return (
       <View

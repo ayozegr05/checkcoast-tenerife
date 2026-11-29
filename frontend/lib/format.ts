@@ -122,6 +122,26 @@ export const formatDays = (days: number): string => {
   return m ? `${yrs} y ${m} ${m === 1 ? 'mes' : 'meses'}` : yrs;
 };
 
+// Desfase entre el papel y la valla, comparando fechas de INICIO
+// (el fin no cuenta: la reapertura siempre espera muestra limpia).
+// El acta de Sanidad se fecha desde la muestra y el cierre físico
+// llega con el bando — el papel corre ~1-2 días por delante en toda
+// la isla, aunque a veces al revés (acta tardía: la playa ya estaba
+// vallada sin que el mapa lo supiera). <1 día → nada que contar
+export const actaOffsetNote = (
+  officialOpenedAt: string,
+  openedAt: string,
+): string | null => {
+  const acta = Date.parse(`${officialOpenedAt}T00:00:00Z`);
+  const phys = Date.parse(`${openedAt}T00:00:00Z`);
+  if (isNaN(acta) || isNaN(phys)) return null;
+  const diff = Math.round((phys - acta) / 86400000);
+  if (!diff) return null;
+  return diff > 0
+    ? `cerró ${formatDays(diff)} después`
+    : `la playa ya llevaba ${formatDays(-diff)} cerrada`;
+};
+
 // ISO parcial (closed_since): "2024" -> "2024", "2024-07" ->
 // "jul-2024", "2024-07-15" -> "15/07/2024". La fuente solo afirma la
 // precisión que dice; no inventamos día ni mes

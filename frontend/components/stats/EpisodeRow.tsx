@@ -4,6 +4,7 @@ import { Image, Pressable, Text, View } from 'react-native';
 import { MunicipalityIncident } from '../../lib/api';
 import { episodeDays } from '../../lib/episodes';
 import {
+  actaOffsetNote,
   displayBeachName,
   displayCause,
   fmtSpan,
@@ -104,9 +105,14 @@ export default function EpisodeRow({
             {ep.not_enforced ? ' · el ayto. no la cerró' : ''}
             {ep.via === 'press' ? ' · según prensa' : ''}
             {/* El span de la fila es el físico — el papel de Sanidad
-                queda como procedencia compacta: "· acta 5–7 oct" */}
+                queda como procedencia compacta: "· acta 5–7 oct ·
+                cerró 2 días después" (el desfase contado) */}
             {ep.official_opened_at
-              ? ` · acta ${fmtSpan(ep.official_opened_at, ep.official_closed_at ?? null, Number(ep.official_opened_at.slice(0, 4)))}`
+              ? ` · acta ${fmtSpan(ep.official_opened_at, ep.official_closed_at ?? null, Number(ep.official_opened_at.slice(0, 4)))}${
+                  actaOffsetNote(ep.official_opened_at, ep.opened_at)
+                    ? ` · ${actaOffsetNote(ep.official_opened_at, ep.opened_at)}`
+                    : ''
+                }`
               : ''}
             {stale ? ` · ${stale}` : ''}
           </Text>
