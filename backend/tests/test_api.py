@@ -1598,7 +1598,7 @@ def test_send_push_tolerates_bad_expo_response(monkeypatch):
 
 def test_push_aggregates_many_closures(monkeypatch):
     """≥4 cambios del mismo tipo en una pasada → un único push
-    agregado ("5 cierres de baño"), no un bombardeo por playa;
+    agregado ("5 prohibiciones de baño"), no un bombardeo por playa;
     los cambios de otro tipo con ≤3 van individuales."""
     from app import notify
     from app.db import SessionLocal
@@ -1634,7 +1634,9 @@ def test_push_aggregates_many_closures(monkeypatch):
         notify.notify_beach_states(db, changes)
         assert len(batches) == 1  # un solo POST agregado
         msgs = batches[0]
-        assert msgs and all(m["title"] == "5 cierres de baño" for m in msgs)
+        assert msgs and all(
+            m["title"] == "5 prohibiciones de baño" for m in msgs
+        )
         assert "Playa Test Batch 0" in msgs[0]["body"]
         assert "Playa Test Batch 4" in msgs[0]["body"]
         assert msgs[0]["data"] == {"kind": "batch", "state": "closed"}

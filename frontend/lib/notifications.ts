@@ -23,12 +23,37 @@ Notifications.setNotificationHandler({
 // opción de reintentar.
 export async function setupPushNotifications(): Promise<boolean> {
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('alerts', {
-      name: 'Alertas de playas',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: colors.primary,
-    });
+    // Tres canales por tipo de hecho — el usuario silencia el que no
+    // quiera desde Ajustes del sistema, sin preferencias en la app:
+    // cierres = cerrada/reabierta; registro = Sanidad (prohibiciones,
+    // avisos, actas); noticias = contexto sin cambio de estado.
+    // 'alerts' se mantiene por compatibilidad con mensajes antiguos.
+    await Promise.all([
+      Notifications.setNotificationChannelAsync('cierres', {
+        name: 'Cierres y reaperturas',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: colors.primary,
+      }),
+      Notifications.setNotificationChannelAsync('registro', {
+        name: 'Registro de Sanidad',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: colors.primary,
+      }),
+      Notifications.setNotificationChannelAsync('noticias', {
+        name: 'Noticias de playas',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: colors.primary,
+      }),
+      Notifications.setNotificationChannelAsync('alerts', {
+        name: 'Alertas de playas',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: colors.primary,
+      }),
+    ]);
   }
   if (!Device.isDevice) return true; // sin push en emulador/Expo Go
 

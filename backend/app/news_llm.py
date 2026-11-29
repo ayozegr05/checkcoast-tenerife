@@ -432,7 +432,12 @@ Si relevant=true extrae:
   se haya cerrado", "no llegó a cerrarse", "permaneció abierta", "el
   ayuntamiento no la cerró"). Es una afirmación fuerte contra el
   registro oficial: exige que el texto lo diga explícitamente, no
-  basta con que no se mencione el cierre. null en cualquier otro caso
+  basta con que no se mencione el cierre. Un cierre declarado
+  DEFINITIVO o permanente de una playa ya cerrada (tapiar accesos,
+  renunciar a reabrirla, "cierre para siempre") NO es not_enforced:
+  el cierre existe y se consuma, no es papel sin ejecutar — márcalo
+  como closure con el closed_since que corresponda. null en cualquier
+  otro caso
 - confidence: 0-1, confianza en que el titular describe ese evento en esa playa
 """
 

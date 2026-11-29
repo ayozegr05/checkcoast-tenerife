@@ -18,7 +18,6 @@ from app.events import (
     _closed_since_date,
     base_name,
     cluster_episodes,
-    documented_start_candidates,
     fuse_official_episodes,
     merged_episode,
     physical_closure_span,
@@ -789,8 +788,12 @@ def _collect_episodes(
                 prev_end = ep.end
                 continue
             phys = physical_closure_span(
-                ep.press_items, ep.start, ep.end,
-                prev_end, reopen_days, today,
+                ep.press_items,
+                ep.start,
+                ep.end,
+                prev_end,
+                reopen_days,
+                today,
             )
             if phys is None:
                 prev_end = ep.end
@@ -1282,12 +1285,11 @@ def beach_incidents(
     # bando) — y a veces al revés (Los Cristianos: cerró el viernes
     # 21 y el acta tardía cayó el lunes 24). `start_via_press` queda
     # como marca de "span ajustado por evidencia" hacia atrás.
-    ends_pool = (
-        [(row, row.closed_at) for row in out]
-        + [(None, i.closed_at) for i in beach.incidents]
-        + [(None, ev.closed_at) for ev in synth_evs]
-    )
-    news_by_id = {n.id: n for n in beach.news_items}
+    ends_pool: list[tuple[BeachIncidentOut | None, date | None]] = [
+        *[(row, row.closed_at) for row in out],
+        *[(None, i.closed_at) for i in beach.incidents],
+        *[(None, ev.closed_at) for ev in synth_evs],
+    ]
     for _inc3, o in official_rows:
         if not o.press_items or o.not_enforced:
             continue

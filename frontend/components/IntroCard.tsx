@@ -26,7 +26,7 @@ const HINTS: [ImageSourcePropType, string][] = [
   ],
   [
     require('../assets/icons/icon-bell.png'),
-    'No te enteres tarde: aviso al móvil si una playa cierra o reabre',
+    'No te enteres tarde: aviso al móvil si una playa cierra o reabre. Tres canales —cierres, registro de Sanidad y noticias— silenciables por separado en Ajustes',
   ],
   [
     require('../assets/icons/icon-townhall.png'),

@@ -27,7 +27,7 @@ import time
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from app.config import settings
 from app.db import SessionLocal
@@ -163,12 +163,58 @@ def _press_push_candidate(
             BeachState.warning,
         )
         return had_press_closure or officially_closed
-    if latest and (
-        latest.status == BeachState.closed
-        or (event_type == "warning" and latest.status == BeachState.warning)
+    if (
+        latest
+        and event_type == "warning"
+        and latest.status in (BeachState.closed, BeachState.warning)
     ):
         return False
+    # Un cierre de prensa con la playa ya cerrada oficialmente no
+    # cambia el estado pero SÍ es un hecho nuevo (4º cierre de Jardín,
+    # "cierre definitivo" de Los Roques) — sale por el canal noticias
     return True
+
+
+def _long_standing_closure(item: NewsItem) -> bool:
+    """`closed_since` ISO parcial fechado >30 días atrás: la noticia
+    narra un cierre crónico (playa clausurada hace meses/años), no un
+    cierre nuevo."""
+    cs = item.closed_since
+    if not cs:
+        return False
+    try:
+        parts = [int(p) for p in cs.split("-")]
+        start = date(
+            parts[0],
+            parts[1] if len(parts) > 1 else 1,
+            parts[2] if len(parts) > 2 else 1,
+        )
+    except ValueError:
+        return False
+    return start <= date.today() - timedelta(days=30)
+
+
+def _press_saga_context(db, beach: Beach, items: list[NewsItem]) -> bool:
+    """¿Este 'closure' de prensa es contexto de una saga, no un cambio
+    de estado físico? → canal noticias en vez de alerta de cierre.
+
+    Tres señales: el texto dice que el cierre declarado nunca se
+    ejecutó o es una clausura definitiva de playa ya cerrada
+    (`closure_not_enforced`), afirma un cierre crónico vigente
+    (`closed_since` >30 d), o la playa ya consta cerrada oficialmente.
+    """
+    if any(
+        bool(it.closure_not_enforced) or _long_standing_closure(it)
+        for it in items
+    ):
+        return True
+    latest = (
+        db.query(BeachStatus)
+        .filter(BeachStatus.beach_id == beach.id)
+        .order_by(BeachStatus.reported_at.desc())
+        .first()
+    )
+    return latest is not None and latest.status == BeachState.closed
 
 
 # Causas ya específicas (parámetro medido, sustancia o fenómeno físico
@@ -918,7 +964,13 @@ def run(
             now = datetime.now(UTC)
             for beach, ev, items in to_notify.values():
                 try:
-                    sent = notify_press_event(db, beach, ev)
+                    sent = notify_press_event(
+                        db,
+                        beach,
+                        ev,
+                        already_closed=ev == "closure"
+                        and _press_saga_context(db, beach, items),
+                    )
                 except Exception as e:
                     print(f"[push] fallo en {beach.name} ({ev}): {e}")
                     sent = 0

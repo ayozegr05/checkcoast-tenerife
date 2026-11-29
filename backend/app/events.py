@@ -245,8 +245,12 @@ PHYS_END_LOOKAHEAD = timedelta(days=15)
 
 
 def physical_closure_span(
-    items, opened: date, closed: date | None, prev_end: date | None,
-    reopen_days: set[date], today: date,
+    items,
+    opened: date,
+    closed: date | None,
+    prev_end: date | None,
+    reopen_days: set[date],
+    today: date,
 ) -> tuple[date, date | None] | None:
     """Span físico del episodio según la prensa, para un acta oficial.
 
@@ -1085,9 +1089,7 @@ def merged_episode(g: list[Episode]) -> Episode:
         official_start=next(
             (e.official_start for e in g if e.official_start), None
         ),
-        official_end=next(
-            (e.official_end for e in g if e.official_end), None
-        ),
+        official_end=next((e.official_end for e in g if e.official_end), None),
     )
 
 

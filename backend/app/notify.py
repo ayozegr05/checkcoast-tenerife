@@ -1,25 +1,40 @@
 """Notificaciones push vía Expo Push Service.
 
-Cuando cambia el estado oficial de una playa (scraper de Náyade o alta
-manual) se envía un mensaje a todos los dispositivos registrados en
-`device_tokens`. Los tokens que Expo marca como DeviceNotRegistered se
-purgan para no acumular dispositivos muertos.
+Push por HECHO, no por delta de estado: cada mensaje dice QUIÉN hizo
+QUÉ ("Sanidad prohíbe" ≠ "playa cerrada") y va al canal que le
+corresponde. Tres canales Android — el usuario silencia el que no
+quiera desde los ajustes del sistema, sin preferencias en servidor:
+
+- cierres  — estado físico corroborado: cerrada / reabierta
+- registro — actos de Sanidad: prohibiciones, avisos, levantamientos
+- noticias — prensa sobre playa ya cerrada u otros hechos que no
+             cambian el estado (sagas, cierres definitivos)
+
+Los tokens que Expo marca como DeviceNotRegistered se purgan para no
+acumular dispositivos muertos.
 """
 
 import re
+from datetime import UTC, datetime, timedelta
 
 import requests
 from sqlalchemy.orm import Session
 
-from app.models import Beach, BeachState, DeviceToken
+from app.models import Beach, BeachState, BeachStatus, DeviceToken
 from app.news_zones import zone_display_name
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 
-_STATE_LABEL = {
-    BeachState.closed: "Cierre de baño",
-    BeachState.warning: "Aviso oficial activo",
-    BeachState.open: "Reapertura",
+CHANNEL_CIERRES = "cierres"
+CHANNEL_REGISTRO = "registro"
+CHANNEL_NOTICIAS = "noticias"
+
+# Texto del acto oficial que el semáforo acaba de registrar — el acta
+# dice "prohíbe", nunca "cierra" (la valla es cosa del ayuntamiento)
+_STATE_BODY = {
+    BeachState.closed: "Sanidad prohíbe el baño · {muni}",
+    BeachState.warning: "Aviso oficial activo · {muni}",
+    BeachState.open: "Prohibición levantada · {muni}",
 }
 
 
@@ -81,7 +96,7 @@ def _send(db: Session, tokens: list[str], messages: list[dict]) -> int:
 
 
 def _messages(
-    db: Session, beach: Beach, body: str
+    db: Session, beach: Beach, body: str, channel: str
 ) -> tuple[list[str], list[dict]]:
     tokens = [t for (t,) in db.query(DeviceToken.token).all()]
     muni = beach.municipality or "Tenerife"
@@ -92,10 +107,35 @@ def _messages(
             "body": body.format(muni=muni),
             "data": {"beach_id": beach.id},
             "sound": "default",
-            "channelId": "alerts",
+            "channelId": channel,
         }
         for token in tokens
     ]
+
+
+# Guarda antiparpadeo: el semáforo de Náyade a veces oscila
+# open→closed→open en la misma hora (9-oct-2026). Un estado que YA
+# se reportó para la playa en <24h no es un hecho nuevo, es ruido
+_FLAP_HOURS = 24
+
+
+def _is_flap(db: Session, beach: Beach, state: BeachState) -> bool:
+    """¿Este estado ya se reportó para la playa en las últimas 24h?
+
+    La fila del flip actual ya está persistida cuando se llama — si
+    hay otra anterior con el mismo valor, el semáforo está parpadeando.
+    """
+    return (
+        db.query(BeachStatus.id)
+        .filter(
+            BeachStatus.beach_id == beach.id,
+            BeachStatus.status == state,
+            BeachStatus.reported_at
+            >= datetime.now(UTC) - timedelta(hours=_FLAP_HOURS),
+        )
+        .count()
+        > 1
+    )
 
 
 def notify_beach_status(
@@ -105,7 +145,9 @@ def notify_beach_status(
     not_enforced: bool = False,
 ) -> int:
     """Push a todos los dispositivos registrados al cambiar el estado
-    oficial de una playa."""
+    oficial de una playa. El acto de Sanidad va al canal `registro`."""
+    if _is_flap(db, beach, state):
+        return 0
     # Cierre de papel levantado: "reapertura" afirmaría un cierre
     # físico que la prensa dice que nunca se ejecutó
     if state is BeachState.open and not_enforced:
@@ -113,8 +155,8 @@ def notify_beach_status(
             "Prohibición levantada — el ayuntamiento nunca la cerró · {muni}"
         )
     else:
-        body = f"{_STATE_LABEL[state]} · {{muni}}"
-    tokens, messages = _messages(db, beach, body)
+        body = _STATE_BODY[state]
+    tokens, messages = _messages(db, beach, body, CHANNEL_REGISTRO)
     return _send(db, tokens, messages) if tokens else 0
 
 
@@ -125,9 +167,9 @@ _AGG_MIN = 4
 _AGG_LIST_MAX = 5
 
 _AGG_LABEL = {
-    BeachState.closed: "cierres de baño",
+    BeachState.closed: "prohibiciones de baño",
     BeachState.warning: "avisos oficiales",
-    BeachState.open: "reaperturas",
+    BeachState.open: "prohibiciones levantadas",
 }
 
 
@@ -145,13 +187,18 @@ def notify_beach_states(
 ) -> int:
     """Push de una pasada de cambios oficiales. ≤3 playas del mismo
     tipo → push individual por playa; ≥4 → un único push agregado
-    ("5 cierres de baño · Playa X, Playa Y…") por tipo."""
+    ("5 prohibiciones de baño · Playa X, Playa Y…") por tipo.
+    Los estados que parpadearon en <24h no notifican."""
     groups: dict[BeachState, list[Beach]] = {}
     for beach, state in changes:
         groups.setdefault(state, []).append(beach)
 
     sent = 0
     for state, beaches in groups.items():
+        # Fuera los parpadeos antes de decidir individual vs agregado
+        beaches = [b for b in beaches if not _is_flap(db, b, state)]
+        if not beaches:
+            continue
         if len(beaches) < _AGG_MIN:
             for b in beaches:
                 sent += notify_beach_status(
@@ -174,7 +221,7 @@ def notify_beach_states(
                 "body": body,
                 "data": {"kind": "batch", "state": state.value},
                 "sound": "default",
-                "channelId": "alerts",
+                "channelId": CHANNEL_REGISTRO,
             }
             for token in tokens
         ]
@@ -182,15 +229,25 @@ def notify_beach_states(
     return sent
 
 
-def notify_press_event(db: Session, beach: Beach, event_type: str) -> int:
-    """Push de una alerta detectada por prensa antes que por Sanidad.
+def notify_press_event(
+    db: Session, beach: Beach, event_type: str, already_closed: bool = False
+) -> int:
+    """Push de un hecho documentado por prensa.
 
-    Mismo formato que la oficial con el matiz "según prensa" al final —
-    la etiqueta que separa contexto de dato oficial en toda la app."""
+    Canal según lo que el hecho cambia: un cierre sobre playa abierta
+    va a `cierres` (accionable); el mismo hecho sobre playa ya cerrada
+    (oficial o prensa) o marcado como no ejecutado va a `noticias`
+    (contexto de la saga, no cambio de estado). La etiqueta
+    "· según prensa" separa contexto de dato oficial como en la app.
+    """
     label = _PRESS_LABEL.get(event_type)
     if label is None:
         return 0
+    if event_type in ("closure", "reopening"):
+        channel = CHANNEL_NOTICIAS if already_closed else CHANNEL_CIERRES
+    else:
+        channel = CHANNEL_REGISTRO
     tokens, messages = _messages(
-        db, beach, f"{label} · {{muni}} · según prensa"
+        db, beach, f"{label} · {{muni}} · según prensa", channel
     )
     return _send(db, tokens, messages) if tokens else 0
